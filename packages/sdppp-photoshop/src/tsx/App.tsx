@@ -124,13 +124,13 @@ function AppContent({ psTheme, showingPreview, previewImageList, fontSize }: {
                     },
                 }
             }}>
-            {!showingPreview && previewImageList.length ? <Flex gap={8} justify="center" align="center" style={{ marginBottom: 16 }}>
+            <SDPPPGateway />
+            {!showingPreview && previewImageList.length ? <Flex gap={8} justify="center" align="center" style={{ marginTop: 16 }}>
                 <Button size="small" type="primary" onClick={() => MainStore.setState({ showingPreview: true })}>
                     {t('preview.show', { count: previewImageList.length, defaultMessage: 'Show Preview ({count})' })}
                 </Button>
             </Flex> : null}
             {showingPreview ? <ImagePreviewWrapper /> : null}
-            <SDPPPGateway />
         </ConfigProvider>
     </div>
 }
