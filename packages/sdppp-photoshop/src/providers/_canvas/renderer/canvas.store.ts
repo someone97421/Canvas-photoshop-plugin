@@ -1,10 +1,17 @@
 import { sdpppSDK } from '@sdppp/common';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { CanvasImageCapability, CanvasProject } from '../client';
+import type { CanvasImageCapability, CanvasNasSession, CanvasProject } from '../client';
+
+export const DEFAULT_CANVAS_LOCAL_URL = 'http://127.0.0.1:48051';
+
+export function canvasProjectKey(backendUrl: string, projectId: string, nasSession: CanvasNasSession | null) {
+    return nasSession ? `nas:${JSON.stringify([backendUrl, nasSession.username, projectId])}` : `${backendUrl}::${projectId}`;
+}
 
 interface CanvasStoreState {
     backendUrl: string;
+    nasSession: CanvasNasSession | null;
     projectId: string;
     providerId: string;
     nodeType: string;
@@ -14,10 +21,8 @@ interface CanvasStoreState {
     capabilities: CanvasImageCapability[];
     commonValuesByProject: Record<string, Record<string, unknown>>;
     valuesByModel: Record<string, Record<string, unknown>>;
-    setBackendUrl: (backendUrl: string) => void;
     setProjectId: (projectId: string) => void;
     setSelection: (providerId: string, nodeType: string, modelId: string) => void;
-    setCatalog: (projects: CanvasProject[], capabilities: CanvasImageCapability[]) => void;
     setCommonValues: (projectId: string, values: Record<string, unknown>) => void;
     setValues: (key: string, values: Record<string, unknown>) => void;
 }
@@ -27,7 +32,8 @@ export let canvasHydrationError: unknown;
 export const canvasHydration = new Promise<void>((resolve) => { finishHydration = resolve; });
 
 export const canvasStore = create<CanvasStoreState>()(persist((set) => ({
-    backendUrl: 'http://127.0.0.1:48051',
+    backendUrl: DEFAULT_CANVAS_LOCAL_URL,
+    nasSession: null,
     projectId: '',
     providerId: '',
     nodeType: '',
@@ -37,10 +43,8 @@ export const canvasStore = create<CanvasStoreState>()(persist((set) => ({
     capabilities: [],
     commonValuesByProject: {},
     valuesByModel: {},
-    setBackendUrl: (backendUrl) => set({ backendUrl }),
     setProjectId: (projectId) => set({ projectId }),
     setSelection: (providerId, nodeType, modelId) => set((state) => ({ providerId, nodeType, modelId, selectionByProvider: { ...state.selectionByProvider, [providerId]: { nodeType, modelId } } })),
-    setCatalog: (projects, capabilities) => set({ projects, capabilities }),
     setCommonValues: (projectId, values) => set((state) => ({
         commonValuesByProject: { ...state.commonValuesByProject, [projectId]: values },
     })),
@@ -53,7 +57,7 @@ export const canvasStore = create<CanvasStoreState>()(persist((set) => ({
     },
     version: 1,
     migrate: (persisted: any) => {
-        const backend = persisted?.backendUrl || 'http://127.0.0.1:48051';
+        const backend = persisted?.backendUrl || DEFAULT_CANVAS_LOCAL_URL;
         const scope = (entries: Record<string, Record<string, unknown>> = {}) => Object.fromEntries(
             Object.entries(entries).map(([key, value]) => [`${backend}::${key}`, value]),
         );
@@ -73,6 +77,7 @@ export const canvasStore = create<CanvasStoreState>()(persist((set) => ({
     })),
     partialize: (state) => ({
         backendUrl: state.backendUrl,
+        nasSession: state.nasSession,
         projectId: state.projectId,
         providerId: state.providerId,
         nodeType: state.nodeType,

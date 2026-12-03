@@ -3,10 +3,10 @@ import { sdpppSDK } from '@sdppp/common';
 import { buildBoundaryUri } from '@sdppp/resourcing/src/resource-uris';
 import { MainStore } from '../../../tsx/App.store';
 import type { Task } from '../../base/Task';
-import type { CanvasClient, CanvasImageCapability } from '../client';
+import type { CanvasClient, CanvasImageCapability, CanvasOutput } from '../client';
 import { referenceIds, referenceInput, submissionValues } from './canvas-form';
 
-type Output = { url: string; fileName?: string; thumbnail?: string; width?: number; height?: number };
+type Output = CanvasOutput;
 export const canvasRunStore = create<{
     running: boolean; preparing: boolean; progress: number; status: string; error: string; label: string;
 }>(() => ({ running: false, preparing: false, progress: 0, status: '', error: '', label: '' }));
@@ -75,7 +75,7 @@ export async function startCanvasRun(input: {
         runController.signal.throwIfAborted();
         await Promise.all(outputs.map((output) => MainStore.getState().downloadAndAppendImage({
             ...output, source: 'canvas', docId, boundaryUri, maskUri: null, maskHandle: null,
-        })));
+        }, { throwOnError: true })));
         canvasRunStore.setState({ progress: 100, status: `生成完成，已接收 ${outputs.length} 张图片` });
     } catch (error) {
         canvasRunStore.setState(runController.signal.aborted

@@ -9,19 +9,20 @@ import { resolveOptions, sameValue } from './canvas-schema';
 import { defaultValues, normalizeFormValues, buildWidgets, modelIds, selectionKey, REFERENCE_IMAGES_FIELD, referenceIds, referenceInput } from './canvas-form';
 import { canvasRunStore, startCanvasRun } from './canvas-run';
 import { canvasConnectionStore, initializeCanvasConnection } from './canvas-connection';
-import { canvasStore } from './canvas.store';
+import { canvasProjectKey, canvasStore } from './canvas.store';
 import { renderCanvasNumber } from './canvas-number';
 const { Text } = Typography;
 const COMMON_FIELDS = new Set([REFERENCE_IMAGES_FIELD, 'prompt']);
 
 export default function CanvasRenderer(_props: { showingPreview: boolean }) {
     const {
-        backendUrl, projectId, providerId, nodeType, modelId, capabilities, commonValuesByProject, valuesByModel,
+        backendUrl, nasSession, projectId, providerId, nodeType, modelId, capabilities, commonValuesByProject, valuesByModel,
         setSelection, setCommonValues, setValues,
     } = canvasStore();
     const { loading, ready, status, error } = canvasConnectionStore();
     const preparing = canvasRunStore((state) => state.preparing);
-    const client = useMemo(() => new CanvasClient(backendUrl), [backendUrl]);
+    const nasToken = nasSession?.token;
+    const client = useMemo(() => new CanvasClient(backendUrl, nasToken), [backendUrl, nasToken]);
     const widgetRegistry = useMemo(() => ({ ...createImageMaskWidgetRegistry(), number: renderCanvasNumber }), []);
     useEffect(() => { void initializeCanvasConnection(); }, []);
 
@@ -37,7 +38,7 @@ export default function CanvasRenderer(_props: { showingPreview: boolean }) {
         searchText: `${model.name} ${model.id} ${capability.definition.name}`,
     })));
     const selectedModelKey = nodeType && modelId ? selectionKey(nodeType, modelId) : '';
-    const projectKey = `${backendUrl}::${projectId}`;
+    const projectKey = canvasProjectKey(backendUrl, projectId, nasSession);
     const valuesKey = projectId && selectedModelKey ? `${projectKey}::${selectedModelKey}` : '';
     const rawValues: Record<string, unknown> = selectedCapability
         ? {
@@ -112,7 +113,7 @@ export default function CanvasRenderer(_props: { showingPreview: boolean }) {
             {!!normalizedFields.length && <Text type="secondary">已按当前能力调整：{normalizedFields.map((name) => resolvedForm.properties[name]?.ui?.label || name).join('、')}</Text>}
             {providerId && !modelOptions.length && !loading && <Alert type="warning" showIcon message="当前 Provider 没有可用图片模型，请检查画布配置" />}
             {ready && selectedCapability && projectId && (
-                <UploadPassProvider key={`${backendUrl}::${projectId}::${selectedModelKey}`} uploader={async (uploadInput, signal) => {
+                <UploadPassProvider key={`${projectKey}::${selectedModelKey}`} uploader={async (uploadInput, signal) => {
                     const asset = await client.uploadAsset(projectId, uploadInput as any, signal);
                     return asset.id;
                 }}>

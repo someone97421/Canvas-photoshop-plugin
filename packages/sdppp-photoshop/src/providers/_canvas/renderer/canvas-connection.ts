@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { CanvasClient, discoverCanvasBackend } from '../client';
-import { canvasStore, canvasHydration, canvasHydrationError } from './canvas.store';
+import { CanvasClient, discoverCanvasBackend, loginCanvasNas, type CanvasNasSession } from '../client';
+import { canvasStore, canvasHydration, canvasHydrationError, DEFAULT_CANVAS_LOCAL_URL } from './canvas.store';
 import { canvasRunStore } from './canvas-run';
 import { modelIds } from './canvas-form';
 
@@ -10,7 +10,9 @@ export const canvasConnectionStore = create<{ loading: boolean; ready: boolean; 
 let requestId = 0;
 let initialized = false;
 
-export async function connectCanvas(url: string | undefined, discover = false) {
+type CanvasConnectionOptions = { mode: 'local' } | { mode: 'nas'; username: string; password?: string };
+
+export async function connectCanvas(url: string | undefined, discover = false, options?: CanvasConnectionOptions) {
     if (canvasRunStore.getState().preparing) return;
     const id = ++requestId;
     initialized = true;
@@ -21,10 +23,29 @@ export async function connectCanvas(url: string | undefined, discover = false) {
         if (canvasHydrationError && url === undefined) throw new Error('无法读取已保存的画布设置，请在设置页手动连接');
         if (id !== requestId) return;
         stage = '连接服务';
-        const preferredUrl = url ?? canvasStore.getState().backendUrl;
-        const resolvedUrl = discover ? await discoverCanvasBackend(preferredUrl) : preferredUrl.trim().replace(/\/+$/, '');
+        const saved = canvasStore.getState();
+        const mode = options?.mode ?? (saved.nasSession ? 'nas' : 'local');
+        const preferredUrl = url ?? (mode === 'local' && saved.nasSession ? DEFAULT_CANVAS_LOCAL_URL : saved.backendUrl);
+        let resolvedUrl = preferredUrl.trim().replace(/\/+$/, '');
+        let nasSession: CanvasNasSession | null = null;
+        if (mode === 'nas') {
+            stage = '登录 NAS';
+            const username = options?.mode === 'nas' ? options.username.trim().toLowerCase() : saved.nasSession?.username;
+            const password = options?.mode === 'nas' ? options.password : undefined;
+            if (!resolvedUrl || !username) throw new Error('请输入 NAS 地址和账号');
+            if (password) {
+                nasSession = await loginCanvasNas(resolvedUrl, username, password);
+            } else if (saved.backendUrl === resolvedUrl && saved.nasSession?.username === username) {
+                nasSession = saved.nasSession;
+            } else {
+                throw new Error('请输入 NAS 密码后登录');
+            }
+        } else if (discover) {
+            resolvedUrl = await discoverCanvasBackend(preferredUrl);
+        }
         if (id !== requestId) return;
-        const client = new CanvasClient(resolvedUrl);
+        stage = '连接服务';
+        const client = new CanvasClient(resolvedUrl, nasSession?.token);
         const status = await client.getStatus();
         if (id !== requestId) return;
         stage = '加载图片能力';
@@ -36,8 +57,8 @@ export async function connectCanvas(url: string | undefined, discover = false) {
         const projects = loaded.length ? loaded : [await client.createProject()];
         if (id !== requestId) return;
         const state = canvasStore.getState();
-        const sameBackend = state.backendUrl === resolvedUrl;
-        const projectId = sameBackend && projects.some((item) => item.id === state.projectId) ? state.projectId : projects[0]?.id || '';
+        const sameConnection = state.backendUrl === resolvedUrl && state.nasSession?.username === nasSession?.username;
+        const projectId = sameConnection && projects.some((item) => item.id === state.projectId) ? state.projectId : projects[0]?.id || '';
         const capability = capabilities.find((item) => item.nodeType === state.nodeType && item.provider.id === state.providerId)
             || capabilities.find((item) => item.provider.id === state.providerId) || capabilities[0];
         const models = capability ? modelIds(capability) : [];
@@ -45,7 +66,7 @@ export async function connectCanvas(url: string | undefined, discover = false) {
         const modelId = models.some((item) => item.id === state.modelId) ? state.modelId
             : models.find((item) => item.id === preferred)?.id || models[0]?.id || '';
         // 连接、目录及选择作为一个事务发布，避免渲染新服务 + 旧项目。
-        canvasStore.setState({ backendUrl: resolvedUrl, projects, capabilities, projectId,
+        canvasStore.setState({ backendUrl: resolvedUrl, nasSession, projects, capabilities, projectId,
             providerId: capability?.provider.id || '', nodeType: capability?.nodeType || '', modelId,
             selectionByProvider: capability ? { ...state.selectionByProvider, [capability.provider.id]: { nodeType: capability.nodeType, modelId } } : state.selectionByProvider,
         });

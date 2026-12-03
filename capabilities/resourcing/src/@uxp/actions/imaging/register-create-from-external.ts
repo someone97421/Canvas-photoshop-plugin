@@ -41,9 +41,9 @@ export function registerCreateFromExternalAction(context: ImagingActionContext):
 
   mcpMesh.implementAction(
     "fileResource.createFromExternal",
-    async (params: { url: string; fileName?: string }) => {
+    async (params: { url: string; fileName?: string; headers?: Record<string, string> }) => {
     try {
-      const { url, fileName } = params;
+      const { url, fileName, headers } = params;
       const localFileSystem = storage.localFileSystem;
       const tempFolder = await localFileSystem.getTemporaryFolder();
 
@@ -77,8 +77,11 @@ export function registerCreateFromExternalAction(context: ImagingActionContext):
             extension = filename.substring(filenameDotIndex).toLowerCase();
           }
         }
-        const response = await fetch(url);
+        const response = await fetch(url, headers ? { headers } : undefined);
         if (!response.ok) {
+          if (response.status === 401 && headers?.['x-canvas-nas-session']) {
+            throw new Error('NAS 登录已失效，请在画布设置中重新输入密码登录后重试');
+          }
           throw new Error(`Failed to download file: ${response.status} ${response.statusText}`);
         }
         const arrayBuffer = await response.arrayBuffer();

@@ -29,9 +29,21 @@ const replacements = [
 
 const main = "function Main(){var _0x285042=_0x4aa918;const _0x284b3d=reactExports['useRef'](null);return jsxRuntimeExports[_0x285042(0x1f31)](_0x285042(0x16bd),{'className':_0x285042(0x96d),'children':[jsxRuntimeExports[_0x285042(0x1f4f)](SDPPPProvider,{'contentWebviewRef':_0x284b3d,'children':jsxRuntimeExports[_0x285042(0x1f4f)](Header,{})}),jsxRuntimeExports[_0x285042(0x1f4f)](_0x285042(0x13ae),{'className':_0x285042(0x201e),'ref':_0x284b3d,'id':_0x285042(0x3df)}),jsxRuntimeExports[_0x285042(0x1f4f)](Footer,{})]});}";
 
+export function addCanvasDownloadHeaders(html) {
+  const before = 'const _0x1a4915=await fetch(_0x33bae1);';
+  const after = "const _0x1a4915=await fetch(_0x33bae1,_0x53cb0c.headers?{headers:_0x53cb0c.headers}:undefined);if(_0x1a4915.status===401&&_0x53cb0c.headers?.['x-canvas-nas-session'])throw new Error('NAS 登录已失效，请在画布设置中重新输入密码登录后重试');";
+  if (html.includes(after)) return html;
+  if (html.split(before).length !== 2) throw new Error('无法应用 Photoshop 宿主定制：下载请求头');
+  return html.replace(before, after);
+}
+
 export async function customizePhotoshopHost() {
-  let html = await readFile(hostPath, 'utf8');
-  if (html.includes(marker)) return;
+  const original = await readFile(hostPath, 'utf8');
+  let html = addCanvasDownloadHeaders(original);
+  if (html.includes(marker)) {
+    if (html !== original) await writeFile(hostPath, html);
+    return;
+  }
 
   if (html.includes(iconPreviousMarker)) {
     html = replaceHeaderIcon(html).replace(iconPreviousMarker, marker);

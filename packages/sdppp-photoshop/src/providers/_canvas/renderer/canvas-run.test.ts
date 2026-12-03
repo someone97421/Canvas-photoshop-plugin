@@ -42,7 +42,7 @@ describe('画布任务快照与生命周期', () => {
         upload.resolve();
         await pending;
         expect(options.mocks.createGenerationGraph).toHaveBeenCalledWith('project1', capability, 'a', { prompt: '原提示词' }, ['uploaded-reference'], expect.any(AbortSignal));
-        expect(host.append).toHaveBeenCalledWith(expect.objectContaining({ docId: 8, boundaryUri: JSON.stringify({ id: 8, boundary: { width: 64, height: 32 } }) }));
+        expect(host.append).toHaveBeenCalledWith(expect.objectContaining({ docId: 8, boundaryUri: JSON.stringify({ id: 8, boundary: { width: 64, height: 32 } }) }), { throwOnError: true });
         expect(canvasRunStore.getState()).toMatchObject({ running: false, progress: 100 });
     });
     it('任务创建响应前取消，拿到 ID 后补发取消并清理', async () => {

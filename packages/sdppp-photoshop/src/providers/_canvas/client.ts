@@ -2,6 +2,20 @@ import { sdpppSDK } from '@sdppp/common';
 import { Task } from '../base/Task';
 import { buildCanvasAssetCatalogPath, resolveCanvasOutputMetadata } from './output-metadata';
 
+export interface CanvasNasSession {
+    username: string;
+    token: string;
+}
+
+export interface CanvasOutput {
+    url: string;
+    fileName?: string;
+    thumbnail?: string;
+    width?: number;
+    height?: number;
+    headers?: Record<string, string>;
+}
+
 export interface CanvasProject {
     id: string;
     name: string;
@@ -168,12 +182,42 @@ function encodeResourceToken(resource: string): string {
     return btoa(resource);
 }
 
+export async function loginCanvasNas(baseUrl: string, username: string, password: string): Promise<CanvasNasSession> {
+    const url = normalizeBaseUrl(baseUrl);
+    sdpppSDK.plugins.fetchProxy.registerProxyDomains(new URL(url).hostname);
+    const account = username.trim().toLowerCase();
+    if (!account || !password) throw new Error('请输入 NAS 账号和密码');
+    const result = await sdpppSDK.plugins.photoshop.proxiedFetch({
+        url: `${url}/__gateway/api/login`, method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        bodyType: 'json', body: { username: account, password, remember: true, client: 'photoshop' },
+    });
+    const body = result.data as CanvasResponse<{ role: string; username?: string; token?: string }> | undefined;
+    if (!result.success || !body || body.success === false) {
+        throw new Error(body ? errorMessage(body, result.status) : result.error || `NAS 登录失败 (${result.status || 0})`);
+    }
+    if (body.data?.role === 'admin') throw new Error('管理员账号没有个人画布，请使用成员或组管理员账号');
+    if (body.data?.role !== 'user' || typeof body.data.token !== 'string' || !body.data.token
+        || typeof body.data.username !== 'string' || !body.data.username) {
+        throw new Error('NAS 未返回插件登录凭据，请更新 NAS 画布后重试');
+    }
+    return { username: body.data.username, token: body.data.token };
+}
+
 export class CanvasClient {
     readonly baseUrl: string;
 
-    constructor(baseUrl: string) {
+    constructor(baseUrl: string, private readonly nasToken?: string) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         sdpppSDK.plugins.fetchProxy.registerProxyDomains(new URL(this.baseUrl).hostname);
+    }
+
+    private authHeaders(): Record<string, string> {
+        return this.nasToken ? { 'x-canvas-nas-session': this.nasToken } : {};
+    }
+
+    private checkSession(status?: number): void {
+        if (status === 401 && this.nasToken) throw new Error('NAS 登录已失效，请在画布设置中重新输入密码登录');
     }
 
     private async request<T>(path: string, init?: {
@@ -184,10 +228,11 @@ export class CanvasClient {
         const result = await sdpppSDK.plugins.photoshop.proxiedFetch({
             url: `${this.baseUrl}${path}`,
             method: init?.method || 'GET',
-            headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
+            headers: { Accept: 'application/json', ...this.authHeaders(), ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
             body: init?.body,
             bodyType: init?.body ? 'json' : undefined,
         }, init?.signal);
+        this.checkSession(result.status);
         const body = result.data as CanvasResponse<T> | undefined;
         if (!result.success || !body || body.success === false) {
             throw new Error(body ? errorMessage(body, result.status) : result.error || `Canvas 请求失败 (${result.status || 0})`);
@@ -197,9 +242,10 @@ export class CanvasClient {
 
     async getStatus(signal?: AbortSignal): Promise<{ status: string; version?: string }> {
         const result = await sdpppSDK.plugins.photoshop.proxiedFetch({
-            url: `${this.baseUrl}/api/system/status`, method: 'GET', headers: { Accept: 'application/json' },
+            url: `${this.baseUrl}/api/system/status`, method: 'GET', headers: { Accept: 'application/json', ...this.authHeaders() },
         }, signal);
-        if (!result.success || result.data?.status !== 'ok') throw new Error(result.error || `Canvas 连接失败 (${result.status || 0})`);
+        this.checkSession(result.status);
+        if (!result.success || result.data?.status !== 'ok') throw new Error(result.data?.error || result.error || `Canvas 连接失败 (${result.status || 0})`);
         return result.data;
     }
 
@@ -225,13 +271,14 @@ export class CanvasClient {
         const result = await sdpppSDK.plugins.photoshop.proxiedFetch({
             url: `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/assets`,
             method: 'POST',
-            headers: { Accept: 'application/json' },
+            headers: { Accept: 'application/json', ...this.authHeaders() },
             bodyType: 'formData',
             body: [[
                 'file',
                 { type: 'file', data: encodeResourceToken(resource), name: input.fileName, mimeType: 'image/uxp' },
             ]],
         }, signal);
+        this.checkSession(result.status);
         const body = result.data as CanvasResponse<CanvasAsset> | undefined;
         if (!result.success || !body || body.success === false) {
             throw new Error(body ? errorMessage(body, result.status) : result.error || `Canvas 资产上传失败 (${result.status || 0})`);
@@ -287,23 +334,11 @@ export class CanvasClient {
         return generationNodeId;
     }
 
-    async run(projectId: string, nodeId: string): Promise<Task<Array<{
-        url: string;
-        fileName?: string;
-        thumbnail?: string;
-        width?: number;
-        height?: number;
-    }>>> {
+    async run(projectId: string, nodeId: string): Promise<Task<CanvasOutput[]>> {
         const created = await this.request<CanvasTaskData>(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
             method: 'POST', body: { nodeId },
         });
-        const task = new Task<Array<{
-            url: string;
-            fileName?: string;
-            thumbnail?: string;
-            width?: number;
-            height?: number;
-        }>>(created.id, {
+        const task = new Task<CanvasOutput[]>(created.id, {
             statusGetter: async (taskId) => {
                 const current = await this.getTask(projectId, taskId);
                 return {
@@ -332,7 +367,8 @@ export class CanvasClient {
                     return {
                         url: metadata.fileName ? `${outputUrl}?filename=${encodeURIComponent(metadata.fileName)}` : outputUrl,
                         fileName: metadata.fileName,
-                        thumbnail: metadata.thumbnailPath
+                        ...(this.nasToken ? { headers: this.authHeaders() } : {}),
+                        thumbnail: !this.nasToken && metadata.thumbnailPath
                             ? `${this.baseUrl}/thumbnails/${encodeURIComponent(projectId)}/${encodeURIComponent(metadata.thumbnailPath)}`
                             : undefined,
                         width: metadata.width,

@@ -42,8 +42,9 @@ export const MainStore = create<{
         docId?: number,
         boundaryUri?: string | null,
         maskUri?: string | null,
-        maskHandle?: ResourceHandle | null
-    }, options?: { replaceExisting?: boolean }) => Promise<void>
+        maskHandle?: ResourceHandle | null,
+        headers?: Record<string, string>
+    }, options?: { replaceExisting?: boolean; throwOnError?: boolean }) => Promise<void>
     deletePreviewImages: (keys: string[]) => Promise<void>
     setShowingPreview: (showing: boolean) => void
     setPreviewError: (error: string) => void
@@ -69,9 +70,10 @@ export const MainStore = create<{
             docId,
             boundaryUri,
             maskUri,
-            maskHandle
+            maskHandle,
+            headers
         },
-        options?: { replaceExisting?: boolean }
+        options?: { replaceExisting?: boolean; throwOnError?: boolean }
     ) => {
         const replaceExisting = options?.replaceExisting === true;
         const disposeHandle = (handle?: ResourceHandle | null) => {
@@ -85,7 +87,7 @@ export const MainStore = create<{
         }
 
         const photoshopActions = (sdpppSDK.plugins.photoshop as any) ?? {};
-        const res = await createFileResourceFromExternal({ url, fileName });
+        const res = await createFileResourceFromExternal({ url, fileName, ...(headers ? { headers } : {}) });
         const primary = res && Array.isArray(res.batch) && res.batch.length ? res.batch[0] ?? res : res;
         const hasError = Boolean((res as any)?.error ?? (primary as any)?.error);
 
@@ -94,6 +96,7 @@ export const MainStore = create<{
             set({
                 previewError: (res as any)?.error ?? (primary as any)?.error ?? 'download failed',
             })
+            if (options?.throwOnError) throw new Error((res as any)?.error ?? (primary as any)?.error ?? '图片下载失败');
             return
         }
 
