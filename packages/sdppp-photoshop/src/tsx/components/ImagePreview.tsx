@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Spin } from 'antd';
+import { sdpppSDK } from '@sdppp/common';
 import { isVideo } from '../../utils/fileType';
 import { RectSchema } from '../../../internals/mcp-mesh-photoshop/actions/uxp-photoshop-defs';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ interface ImagePreviewProps {
     source: string;
     thumbnail?: string;
     resource?: string;
+    previewResource?: string;
     metadata?: {
       genByDocument: number;
       boundary: Rect;
@@ -28,6 +30,21 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
   const [previousUrl, setPreviousUrl] = useState<string>('');
   const currentImage = images[currentIndex];
   const isDownloading = !!currentImage?.downloading;
+  const resource = currentImage?.previewResource;
+  const [local, setLocal] = useState<{ resource: string; src: string } | { resource: string; error: string }>();
+  useEffect(() => {
+    setLocal(undefined);
+    if (!resource) return;
+    let active = true;
+    sdpppSDK.plugins.photoshop.getImageBase64({ token: resource }).then(({ base64, error }) => {
+      if (active) setLocal(base64 ? { resource, src: base64 } : { resource, error: error || '无法读取本地图片预览' });
+    }).catch((error: Error) => {
+      if (active) setLocal({ resource, error: error.message || '无法读取本地图片预览' });
+    });
+    return () => { active = false; };
+  }, [resource]);
+  const preview = local?.resource === resource ? local : undefined;
+  const thumbnail = resource ? preview && 'src' in preview && preview.src : currentImage?.thumbnail;
 
   useEffect(() => {
     const currentUrl = images[currentIndex]?.url || '';
@@ -39,13 +56,13 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
     }
   }, [currentIndex, images, previousUrl]);
 
-  if (!images.length) {
+  if (!currentImage) {
     return null;
   }
 
   return (
     <div style={{ position: 'relative', width: '100%', aspectRatio: '1', maxHeight: '100%' }}>
-      {(imageLoading || isDownloading) && (
+      {(imageLoading || isDownloading || (resource && !preview)) && (
         <div style={{
           position: 'absolute',
           top: 0,
@@ -62,7 +79,7 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
         </div>
       )}
 
-      {isVideo(images[currentIndex].url) ? (
+      {preview && 'error' in preview ? <span role="alert">{preview.error}</span> : isVideo(currentImage.url) ? (
         <video
           src={images[currentIndex].url}
           className="image-preview__image"
@@ -85,16 +102,16 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
           }}
         />
       ) : (
-        currentImage?.thumbnail ? (
+        thumbnail ? (
           <Image
-            src={images[currentIndex].thumbnail}
+            src={thumbnail}
             alt={`Preview ${currentIndex + 1}`}
             className="image-preview__image"
             preview={{
-              src: images[currentIndex].url,
+              src: resource ? thumbnail : currentImage.url,
               render: (originalNode, info) => {
                 const previewUrl = info.src || '';
-                if (isVideo(previewUrl)) {
+                if (!resource && isVideo(previewUrl)) {
                   return (
                     <video
                       src={previewUrl}

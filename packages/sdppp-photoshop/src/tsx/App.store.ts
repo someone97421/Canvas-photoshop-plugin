@@ -15,6 +15,7 @@ export const MainStore = create<{
         url: string,
         resource?: string,
         thumbnail?: string,
+        previewResource?: string,
         source: string,
         fileName?: string,
         docId?: number,
@@ -104,7 +105,8 @@ export const MainStore = create<{
         const handle = (primary as any)?.handle as ResourceHandle | null | undefined
         let thumbnail = ((primary as any)?.thumbnail as string | undefined) ?? providedThumbnail
 
-        if (resource && !thumbnail) {
+        const previewResource = source === 'canvas' && headers?.['x-canvas-nas-session'] ? resource : undefined;
+        if (resource && !thumbnail && !previewResource) {
             try {
                 const thumbnailAction = photoshopActions['fileResource.thumbnail'];
 
@@ -130,6 +132,7 @@ export const MainStore = create<{
             fileName,
             resource,
             thumbnail,
+            previewResource,
             docId,
             boundaryUri: boundaryUri ?? null,
             maskUri: maskUri ?? null,
