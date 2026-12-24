@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'fs/promises';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { placeSmartObject } from '../capabilities/resourcing/src/ps-adapter/actions/place-smart-object.js';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const hostPath = resolve(scriptDir, '../packages/sdppp-photoshop/plugin/sdppp/photoshop.html');
@@ -37,9 +38,28 @@ export function addCanvasDownloadHeaders(html) {
   return html.replace(before, after);
 }
 
+export function fitPlacedSmartObject(html) {
+  // 保留原始置入描述符和蒙版逻辑；即使变换失败，也要恢复选区。
+  const descriptor = "'freeTransformCenterState':{'_enum':'quadCenterState','_value':_0x2ff713(0x2995)}};";
+  const restore = "_0x1cd6f0&&await selectBoundaryRectOnDocument({'boundary':_0x1cd6f0,'document':_0x56847b});";
+  const start = html.indexOf(descriptor);
+  const end = html.indexOf("},{'commandName':_0x1308d1(0x20ab)", start);
+  const before = html.slice(start + descriptor.length, end);
+  const original = before.startsWith('if(_0x1cd6f0){const _0x1b7f19=')
+    && before.includes("await photoshop['action']['batchPlay']([_0x543c50],{'synchronousExecution':!0x0}),");
+  if (start < 0 || end < 0 || (!original && !before.startsWith('try{await (async function placeSmartObject('))) {
+    throw new Error('无法应用 Photoshop 宿主定制：智能对象原位贴回');
+  }
+  const mask = "_0x50bb48&&await selectFromMaskUriOnDocument({'maskUri':_0x50bb48,'document':_0x56847b})";
+  if (!before.includes(mask) || !before.includes(restore)) throw new Error('无法应用 Photoshop 宿主定制：原位贴回蒙版和选区');
+  return html.slice(0, start + descriptor.length)
+    + `try{await (${placeSmartObject})(photoshop.action,_0x543c50,_0x1cd6f0&&boundaryRectToSelectionCoordinates(_0x1cd6f0,_0x52f2b1,_0x42607b));${mask};}finally{${restore}}`
+    + html.slice(end);
+}
+
 export async function customizePhotoshopHost() {
   const original = await readFile(hostPath, 'utf8');
-  let html = addCanvasDownloadHeaders(original);
+  let html = fitPlacedSmartObject(addCanvasDownloadHeaders(original));
   if (html.includes(marker)) {
     if (html !== original) await writeFile(hostPath, html);
     return;
