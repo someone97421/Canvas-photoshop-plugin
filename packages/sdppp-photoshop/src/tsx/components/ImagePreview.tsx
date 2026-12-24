@@ -2,11 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Image, Spin } from 'antd';
 import { sdpppSDK } from '@sdppp/common';
 import { isVideo } from '../../utils/fileType';
-import { RectSchema } from '../../../internals/mcp-mesh-photoshop/actions/uxp-photoshop-defs';
-import { z } from 'zod';
 import './ImagePreview.less';
-
-type Rect = z.infer<typeof RectSchema>;
 
 interface ImagePreviewProps {
   images: Array<{
@@ -15,54 +11,80 @@ interface ImagePreviewProps {
     thumbnail?: string;
     resource?: string;
     previewResource?: string;
-    metadata?: {
-      genByDocument: number;
-      boundary: Rect;
-    };
     downloading?: boolean;
   }>;
   currentIndex: number;
   onIndexChange?: (index: number) => void;
 }
 
-export default function ImagePreview({ images, currentIndex, onIndexChange }: ImagePreviewProps) {
-  const [imageLoading, setImageLoading] = useState(false);
-  const [previousUrl, setPreviousUrl] = useState<string>('');
-  const currentImage = images[currentIndex];
-  const isDownloading = !!currentImage?.downloading;
-  const resource = currentImage?.previewResource;
-  const [local, setLocal] = useState<{ resource: string; src: string } | { resource: string; error: string }>();
+function PreviewPicture({ image, index }: { image: ImagePreviewProps['images'][number]; index: number }) {
+  const resource = image.previewResource;
+  const [thumbnail, setThumbnail] = useState<string | null>();
+  const [requestedOriginal, setRequestedOriginal] = useState(false);
+  const [original, setOriginal] = useState<string>();
+  const [error, setError] = useState<string>();
+
   useEffect(() => {
-    setLocal(undefined);
     if (!resource) return;
     let active = true;
+    // 宿主解码失败会缓存通用 SVG 文件图标，不能把它当成 PNG 的缩略图。
+    const showThumbnail = (src?: string) => {
+      if (active) setThumbnail(src && !src.startsWith('data:image/svg+xml') ? src : null);
+    };
+    if (image.thumbnail) showThumbnail(image.thumbnail);
+    else sdpppSDK.plugins.photoshop['fileResource.thumbnail']({ resource, maxSize: 512 })
+      .then(result => showThumbnail(result.thumbnail), () => showThumbnail());
+    return () => { active = false; };
+  }, [resource, image.thumbnail]);
+
+  // NAS 的原图 URL 需要会话头。只在放大或缩略图不可用时通过宿主读取本地原图。
+  const needOriginal = requestedOriginal || thumbnail === null;
+  useEffect(() => {
+    if (!resource || !needOriginal) return;
+    let active = true;
     sdpppSDK.plugins.photoshop.getImageBase64({ token: resource }).then(({ base64, error }) => {
-      if (active) setLocal(base64 ? { resource, src: base64 } : { resource, error: error || '无法读取本地图片预览' });
-    }).catch((error: Error) => {
-      if (active) setLocal({ resource, error: error.message || '无法读取本地图片预览' });
+      if (!active) return;
+      if (base64) setOriginal(base64);
+      else setError(error || '无法读取本地图片预览');
+    }).catch((reason: Error) => {
+      if (active) setError(reason.message || '无法读取本地图片预览');
     });
     return () => { active = false; };
-  }, [resource]);
-  const preview = local?.resource === resource ? local : undefined;
-  const thumbnail = resource ? preview && 'src' in preview && preview.src : currentImage?.thumbnail;
+  }, [resource, needOriginal]);
 
-  useEffect(() => {
-    const currentUrl = images[currentIndex]?.url || '';
-    if (currentUrl !== previousUrl) {
-      setImageLoading(true);
-      setPreviousUrl(currentUrl);
-    } else {
-      setImageLoading(false);
-    }
-  }, [currentIndex, images, previousUrl]);
+  const src = resource ? thumbnail || original : image.thumbnail;
+  if (resource && !thumbnail && error) return <span role="alert">{error}</span>;
+  if (!src) return <div className="image-preview__image">{resource && <Spin size="large" />}</div>;
 
-  if (!currentImage) {
-    return null;
-  }
+  return (
+    <Image
+      src={src}
+      alt={`Preview ${index + 1}`}
+      className="image-preview__image"
+      preview={resource ? {
+        src: original || src,
+        onVisibleChange: visible => { if (visible) setRequestedOriginal(true); },
+        imageRender: node => error ? <span role="alert">{error}</span> : node,
+      } : { src: image.url }}
+      width="100%"
+      height="100%"
+      style={{ objectFit: 'contain', transition: 'opacity 0.2s ease' }}
+      onError={() => {
+        if (!resource) return;
+        if (thumbnail) setThumbnail(null);
+        else setError('无法解码本地图片预览');
+      }}
+    />
+  );
+}
+
+export default function ImagePreview({ images, currentIndex }: ImagePreviewProps) {
+  const currentImage = images[currentIndex];
+  if (!currentImage) return null;
 
   return (
     <div style={{ position: 'relative', width: '100%', aspectRatio: '1', maxHeight: '100%' }}>
-      {(imageLoading || isDownloading || (resource && !preview)) && (
+      {currentImage.downloading && (
         <div style={{
           position: 'absolute',
           top: 0,
@@ -79,9 +101,9 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
         </div>
       )}
 
-      {preview && 'error' in preview ? <span role="alert">{preview.error}</span> : isVideo(currentImage.url) ? (
+      {isVideo(currentImage.url) ? (
         <video
-          src={images[currentIndex].url}
+          src={currentImage.url}
           className="image-preview__image"
           style={{
             width: '100%',
@@ -90,8 +112,6 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
             transition: 'opacity 0.2s ease',
             cursor: 'pointer'
           }}
-          onLoadedData={() => setImageLoading(false)}
-          onError={() => setImageLoading(false)}
           onClick={(e) => {
             const video = e.target as HTMLVideoElement;
             if (video.paused) {
@@ -102,48 +122,7 @@ export default function ImagePreview({ images, currentIndex, onIndexChange }: Im
           }}
         />
       ) : (
-        thumbnail ? (
-          <Image
-            src={thumbnail}
-            alt={`Preview ${currentIndex + 1}`}
-            className="image-preview__image"
-            preview={{
-              src: resource ? thumbnail : currentImage.url,
-              render: (originalNode, info) => {
-                const previewUrl = info.src || '';
-                if (!resource && isVideo(previewUrl)) {
-                  return (
-                    <video
-                      src={previewUrl}
-                      controls
-                      autoPlay
-                      style={{
-                        maxWidth: '100%',
-                        maxHeight: '100%',
-                        objectFit: 'contain'
-                      }}
-                    />
-                  );
-                }
-                return originalNode;
-              }
-            }}
-            width={'100%'}
-            height={'100%'}
-            style={{
-              objectFit: 'contain',
-              transition: 'opacity 0.2s ease'
-            }}
-            onLoad={() => setImageLoading(false)}
-            onError={() => setImageLoading(false)}
-          />
-        ) : (
-          // No thumbnail yet; render blank container and rely on overlay
-          <div
-            className="image-preview__image"
-            style={{ width: '100%', height: '100%' }}
-          />
-        )
+        <PreviewPicture key={currentImage.previewResource ?? currentImage.url} image={currentImage} index={currentIndex} />
       )}
     </div>
   );
